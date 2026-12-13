@@ -8,9 +8,20 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <canvas aria-label="Drive through the sunflower fields with WASD or the arrow keys"></canvas>
+  <canvas aria-label="Drive with WASD or the arrow keys. Complete each world's challenge in order and drive through the painting."></canvas>
   <header>
-    <h1>Sunflower Drive</h1>
+    <div id="route">
+      <h1 id="title">Sunflower Drive</h1>
+      <div id="artist" aria-live="polite"><span id="painter"></span><span id="model"></span></div>
+      <div id="task">
+        <div role="status"><span id="objective"></span> <b id="score"></b></div>
+        <div id="guide">
+          <span id="arrow" aria-hidden="true">➤</span>
+          <span id="range"></span><span id="strokes" aria-hidden="true"></span><span id="timer"></span>
+        </div>
+        <button id="retry" hidden aria-keyshortcuts="T" title="Retry this target (T)">Retry target</button>
+      </div>
+    </div>
     <button id="rain" aria-label="Rain" title="Rain (R)" aria-pressed="false">
       <svg viewBox="0 0 24 24"><path d="M5 15a4 4 0 0 1 1-8 6 6 0 0 1 11.6 1A3.6 3.6 0 0 1 19 15H5Z"/><path class="on" d="m8 18-1 2m6-2-1 3m6-3-1 2"/></svg>
     </button>
@@ -38,8 +49,11 @@
   </div>
   <dialog>
     <h2>Drive paused</h2>
-    <p>WASD or arrows to drive<br>Hold brake to reverse<br>F to fly or land over clear ground<br>C for cruise · M for sound<br>R to toggle rain</p>
+    <p id="challenge"></p>
+    <p id="keyboardHelp">WASD or arrows to drive<br>Hold brake to reverse<br>F to fly or land over clear ground<br>T to retry a missed target<br>C for cruise · M for sound<br>R to toggle rain</p>
+    <p id="touchHelp">Hold ↑ to drive and ← or → to steer.<br>Hold ↓ to brake or reverse.<br>Use Fly to take off and Land to return.</p>
     <button id="resume">Resume</button>
+    <button id="replay">Restart this world</button>
     <button id="restart">Start over</button>
   </dialog>
   <script type="module" src="/main.js"></script>

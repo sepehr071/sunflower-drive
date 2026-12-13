@@ -1,13 +1,19 @@
 import * as T from 'three'
-import { createSky } from './sky.js'
+import { createSky, prepareSky } from './sky.js'
 import { createCar } from './car.js'
 import { farm } from './farm.js'
 import { start, drive } from './drive.js'
 import { height } from './world.js'
 import { createRain } from './rain.js'
-import { lighting } from './lighting.js'
+import { lighting, resolution } from './lighting.js'
+import { createPortal, portrait } from './portal.js'
+import { gallery } from './paintings.js'
+import { worlds, nextWorld } from './journey.js'
 
 const $ = id => document.getElementById(id)
+const dialog = document.querySelector('dialog')
+const skyMap=prepareSky()
+await skyMap.ready
 const mobile = matchMedia('(pointer:coarse)').matches
 const renderer = new T.WebGLRenderer({canvas:document.querySelector('canvas')})
 renderer.shadowMap.enabled = true
@@ -15,21 +21,26 @@ renderer.shadowMap.type = T.PCFShadowMap
 const scene = new T.Scene()
 scene.fog = new T.FogExp2(0xffe6bc,.013)
 const camera = new T.PerspectiveCamera(55,1,.1,500)
+const quality=resolution()
 function resize() {
   camera.aspect = innerWidth/innerHeight
   camera.fov = camera.aspect < 1 ? 66 : 55
   camera.updateProjectionMatrix()
   const budget = mobile ? 480000 : 3000000
-  renderer.setPixelRatio(Math.min(mobile ? 1.15 : 1.5,devicePixelRatio,Math.sqrt(budget/(innerWidth*innerHeight))))
+  const ratio=Math.min(mobile ? 1.15 : 1.5,devicePixelRatio,Math.sqrt(budget/(innerWidth*innerHeight)))
+  renderer.setPixelRatio(quality.scale*ratio)
   renderer.setSize(innerWidth,innerHeight,false)
 }
 resize()
-addEventListener('resize',resize)
+addEventListener('resize',()=>{
+  resize()
+  if(dialog.open) render()
+})
 const weather = {
+  world:{value:0}, panorama:{value:null},
   rain:{value:0}, time:{value:0}, env:{value:null}, capture:{value:0}, contact:{value:1},
   reflection:{value:null}, mirrorVP:{value:new T.Matrix4()}, brakeLight:{value:1}
 }
-const sky = createSky(weather)
 const auto = createCar(weather)
 const sun = new T.DirectionalLight(0xffe4ae,3.05)
 sun.castShadow = true
@@ -40,7 +51,7 @@ sun.shadow.normalBias = .025
 sun.shadow.bias = -.00025
 sun.shadow.radius = 3
 const ambient = new T.HemisphereLight(0xfffaff,0x9987a3,1.45)
-scene.add(sky,auto.group,sun,sun.target,ambient)
+scene.add(auto.group,sun,sun.target,ambient)
 const lamps = [-1,1].map(side=>{
   const lamp = new T.SpotLight(0xffedc4,0,24,.46,.74,1.7)
   lamp.position.set(side*.71,.72,-1.89)
@@ -48,14 +59,39 @@ const lamps = [-1,1].map(side=>{
   auto.group.add(lamp,lamp.target)
   return lamp
 })
-const landscape = farm(scene,renderer,weather,mobile)
+const art = gallery(portrait())
+const portal = createPortal(scene,art.preview,chime)
+const landscape = farm(scene,renderer,weather,mobile,art)
+function enterWorld(world) {
+  weather.world.value=world
+  weather.panorama.value=world>=2 ? art.get(world).panorama : null
+  const {name,artist,car,task}=worlds[world]
+  $('title').textContent=name
+  $('painter').textContent=`${world+1} / ${worlds.length} · ${artist}`
+  $('model').textContent=car
+  $('challenge').textContent=task+'. Finish all targets in order, then drive through the painting.'
+  auto.setWorld(world)
+  portal.reset(world)
+}
+enterWorld(0)
 const precipitation = createRain(scene,weather,mobile)
-const render = lighting(renderer,scene,camera,weather,sky,auto,sun,mobile)
+const sky = createSky(weather)
+scene.add(sky)
+const {render,prepare} = lighting(renderer,scene,camera,weather,sky,auto,sun,mobile)
 
 const car = start()
 const keys = new Set()
-const dialog = document.querySelector('dialog')
 let sound, engine, wind, shower
+function chime(index) {
+  if(!sound || $('sound').ariaPressed!=='true') return
+  const tone=sound.createOscillator(), gain=sound.createGain()
+  tone.frequency.value=[392,494,587,784,988,1175][index-1]
+  gain.gain.value=.09
+  gain.gain.exponentialRampToValueAtTime(.0001,sound.currentTime+.48)
+  tone.connect(gain).connect(sound.destination)
+  tone.start()
+  tone.stop(sound.currentTime+.5)
+}
 function toggleRain() {
   $('rain').ariaPressed = String($('rain').ariaPressed!=='true')
 }
@@ -107,11 +143,21 @@ function toggleFlight() {
 }
 $('fly').onclick = toggleFlight
 $('pause').onclick = $('resume').onclick = pause
-$('restart').onclick = () => {
-  Object.assign(car,start())
+function restart(world,distance) {
+  enterWorld(world)
+  Object.assign(car,start(),{distance})
   yaw = slope = roll = lift = 0
   landscape.update(0,0,0,0,elapsed)
   pause()
+}
+$('restart').onclick = () => restart(0,0)
+$('replay').onclick = () => restart(weather.world.value,car.distance)
+$('retry').onclick = () => {
+  if(dialog.open || $('retry').hidden) return
+  portal.retry(car)
+  yaw=car.angle
+  slope=roll=lift=0
+  landscape.update(car.x,car.s,car.angle,yaw,elapsed)
 }
 $('sound').onclick = toggleSound
 dialog.oncancel = e => { e.preventDefault(); pause() }
@@ -125,6 +171,7 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyF') toggleFlight()
     if (e.code === 'KeyM') toggleSound()
     if (e.code === 'KeyR') toggleRain()
+    if (e.code === 'KeyT') $('retry').click()
     keys.add(e.code)
   }
 })
@@ -136,9 +183,13 @@ addEventListener('blur', () => {
 for (const button of document.querySelectorAll('[data-key]')) {
   button.onpointerdown = e => {
     button.setPointerCapture(e.pointerId)
+    button.classList.add('held')
     keys.add(button.dataset.key)
   }
-  button.onlostpointercapture = () => keys.delete(button.dataset.key)
+  button.onlostpointercapture = () => {
+    button.classList.remove('held')
+    keys.delete(button.dataset.key)
+  }
   button.oncontextmenu = e => e.preventDefault()
 }
 
@@ -189,19 +240,30 @@ function follow(dt) {
 }
 const held = (a,b) => keys.has(a) || keys.has(b)
 function frame(now) {
-  const dt = T.MathUtils.clamp((now-last)/1000,0,.08)
+  const interval=(now-last)/1000
   last = now
   if (dialog.open) return
+  if(quality.sample(interval)) resize()
+  const dt=T.MathUtils.clamp(interval,0,.08)
   elapsed += dt
   weather.time.value=elapsed
   const rain = weather.rain.value = T.MathUtils.clamp(weather.rain.value+dt*($('rain').ariaPressed==='true' ? .85 : -.85),0,1)
-  scene.fog.color.setHex(0x729fc2).lerp(stormFog,rain)
+  drive(car,dt,held('KeyW','ArrowUp'),held('KeyS','ArrowDown'),held('KeyD','ArrowRight')-held('KeyA','ArrowLeft'),landscape.obstacles)
+  if(portal.update(car,elapsed,dt)) {
+    enterWorld(nextWorld(weather.world.value))
+    Object.assign(car,start(),{distance:car.distance,speed:Math.min(10,Math.abs(car.speed)),cruise:car.cruise})
+    yaw = slope = roll = lift = 0
+    portal.update(car,elapsed,0)
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      renderer.domElement.animate([{opacity:.18},{opacity:1}],{duration:480})
+  }
+  scene.fog.color.setHex(worlds[weather.world.value].fog).lerp(stormFog,rain)
   scene.fog.density=(mobile ? .018 : .013)+.001*rain
   ambient.color.setHex(0x94baff).lerp(stormSky,rain)
   ambient.groundColor.setHex(0x66649d).lerp(stormGround,rain)
+  ambient.intensity=weather.world.value===0 ? 1.45 : 2.05
   sun.intensity=2.15+.55*rain
   for(const lamp of lamps) lamp.intensity = 62*rain
-  drive(car,dt,held('KeyW','ArrowUp'),held('KeyS','ArrowDown'),held('KeyD','ArrowRight')-held('KeyA','ArrowLeft'),landscape.obstacles)
   follow(dt)
   precipitation(camera,car,dt)
   weather.brakeLight.value = car.braking ? 3.2 : .95
@@ -211,14 +273,25 @@ function frame(now) {
     engine.frequency.setTargetAtTime(38+Math.abs(speed)*3,sound.currentTime,.12)
     wind.frequency.setTargetAtTime(200+Math.abs(speed)*23+45*Math.sin(elapsed),sound.currentTime,.12)
   }
-  $('speed').textContent = Math.round(Math.abs(speed)*3.6)
-  $('distance').textContent = (car.distance/1000).toFixed(2)+' km'
-  $('cruise').ariaPressed = String(car.cruise)
+  const kmh=String(Math.round(Math.abs(speed)*3.6))
+  const distance=(car.distance/1000).toFixed(2)+' km'
+  if($('speed').textContent!==kmh) $('speed').textContent=kmh
+  if($('distance').textContent!==distance) $('distance').textContent=distance
+  if($('cruise').ariaPressed!==String(car.cruise)) $('cruise').ariaPressed=String(car.cruise)
   if ($('fly').ariaPressed !== String(car.flying)) {
     $('fly').ariaPressed = String(car.flying)
     $('fly').textContent = car.flying ? 'Land' : 'Fly'
   }
   render()
+  if(car.s>24) {
+    const next=nextWorld(weather.world.value)
+    if(art.prepare(next) && landscape.prepare(next,prepare)) auto.prepare(next)
+  }
 }
 const stormFog = new T.Color(0x81949e), stormSky = new T.Color(0xb4cdee), stormGround = new T.Color(0x695851)
+// Let shader compilation overlap the sky painter before presenting the first frame.
+landscape.update(0,0,0,0,0)
+prepare(scene)
+sky.material.map.image.data=new Uint8Array((await skyMap.pixels).buffer)
+sky.material.map.needsUpdate=true
 renderer.setAnimationLoop(frame)

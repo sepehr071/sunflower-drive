@@ -29,10 +29,51 @@ header,footer,#touch {
   align-items: center;
   gap: 12px;
 }
-header { top: max(3.5vh,env(safe-area-inset-top)) }
+header { top: max(3.5vh,env(safe-area-inset-top)); align-items: flex-start }
 h1,h2 { margin: 0; font: 700 clamp(32px,3.8vw,60px)/1 Caveat,cursive; letter-spacing: -.035em }
-h1 { margin-right: auto; text-shadow: 0 2px 6px #14305580; transform: rotate(-3deg) }
+h1 { text-shadow: 0 1px 3px #142638, 0 2px 7px #14305599; transform: rotate(-3deg) }
+#route { margin-right: auto; position: relative }
+#artist { margin-top: 7px; font-size: 14px; text-shadow: 0 1px 3px #142638, 0 1px 7px #142638 }
+#model::before { content:' · ' }
+@media (max-width: 440px) {
+  #artist { font-size: 12px }
+  #title { font-size: clamp(23px,7.8vw,32px) }
+}
+#task {
+  position: absolute;
+  top: calc(100% + 12px);
+  background: #10273fe6;
+  padding: 9px 14px;
+  border-radius: 7px 17px 9px 16px;
+  width: max-content;
+  min-width: 190px;
+  font-size: clamp(13px,1.3vw,16px);
+  font-variant-numeric: tabular-nums;
+}
+#task [role=status],#guide { display:flex; align-items:center; gap:10px }
+#score,#timer { margin-left:auto; color:#ffda51 }
+#guide { margin-top:5px; font-size:13px }
+#guide span:empty { display:none }
+#arrow { color:#ffda51; rotate:-90deg; line-height:1; font-size:17px }
+#strokes { display:flex; gap:4px; flex:1 }
+#strokes i { flex:1; height:7px; background:#fff3; transform:skewX(-20deg); border-radius:40% 8% }
+#strokes i.done { background:#ffda51 }
+#strokes i.current { background:var(--paper) }
+#retry { position:absolute; top:calc(100% + 7px); left:0; color:#382815; background:#ffda51; padding:0 16px; height:42px }
+#retry[hidden] { display:none }
+#retry::before { content:'T'; border:1px solid; padding:0 4px; border-radius:4px; font-size:12px }
+#challenge { max-width:32ch; color:#ffde73 }
+@media (pointer:coarse), (max-width:940px) { #retry::before { display:none } }
+@media (max-width:380px) {
+  #model { display:block }
+  #model::before { content:none }
+}
+@media (max-height:420px) and (min-width:660px) {
+  #task { left:calc(100% + 12px); top:0 }
+  #artist { font-size:12px }
+}
 button {
+  -webkit-tap-highlight-color: transparent;
   background: var(--glass);
   color: inherit;
   font: inherit;
@@ -51,7 +92,7 @@ button {
 }
 button:hover { background: #172f40ce }
 button:focus-visible { outline: 3px solid white; outline-offset: 3px }
-button[aria-pressed=true], button:active, #resume { color: #382815; background: #ffda51 }
+button[aria-pressed=true], button:active, #touch button.held, #resume { color: #382815; background: #ffda51 }
 svg { width: 23px; height: 23px }
 svg:not([fill]) { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
 [aria-pressed=false] .on,[aria-pressed=true] .off { display: none }
@@ -68,6 +109,17 @@ kbd+kbd { margin-left: -4px }
 dialog { background: #16344de6; backdrop-filter: blur(14px); color: inherit; border: 1px solid #fff5; border-radius: 22px; text-align: center; padding: 32px 46px }
 dialog::backdrop { background: #08163760 }
 dialog button { width: 100%; margin-top: 12px }
+#touchHelp { display:none }
+@media (pointer:coarse) {
+  #touchHelp { display:block }
+  #keyboardHelp { display:none }
+  dialog { padding:24px; max-width:calc(100% - 78px) }
+}
+@media (max-height:520px) {
+  dialog { padding:12px 24px }
+  dialog p { margin:6px auto; font-size:13px }
+  dialog button { height:36px; margin-top:5px }
+}
 @media (pointer:coarse), (max-width:940px) {
   #keys { display: none }
   footer { bottom: 106px }

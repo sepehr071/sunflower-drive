@@ -1,6 +1,12 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { coachwork } from './coachwork.js'
+
+// Reuse the topology of each trim piece. Only its centre spans and corner radius vary.
+const rounded = mergeVertices(new THREE.BufferGeometry().copy(
+  new RoundedBoxGeometry(1,1,1,1,.1)).deleteAttribute('uv'))
+const sphere = new THREE.BufferGeometry().copy(new THREE.SphereGeometry(1,16,10)).deleteAttribute('uv')
 
 // Each section gives height, half-width, nose and tail along the chassis.
 function shell(sections, start = 0, end = 2 * Math.PI) {
@@ -26,7 +32,7 @@ function shell(sections, start = 0, end = 2 * Math.PI) {
 
 export function createCar(weather) {
   const group = new THREE.Group()
-  const body = new THREE.Group()
+  let body = new THREE.Group()
   group.add(body)
   const red = 0xf02815, cream = 0xffedc4, black = 0x19171c, brass = 0xffc15e
   const metal = 0xffffff
@@ -84,7 +90,6 @@ export function createCar(weather) {
 
   const parts = new Map()
   function add(geometry, color, x = 0, y = 0, z = 0, material = trim) {
-    if (geometry.index) geometry = geometry.toNonIndexed()
     geometry.deleteAttribute('uv')
     geometry.translate(x, y, z)
     const tint = new THREE.Color(color)
@@ -95,17 +100,26 @@ export function createCar(weather) {
     parts.get(material).push(geometry)
   }
   function box(width, height, depth, radius, ...placement) {
-    const geometry = radius ? new RoundedBoxGeometry(width, height, depth, 1, radius) :
-      new THREE.BoxGeometry(width, height, depth)
+    if(!radius) return add(new THREE.BoxGeometry(width,height,depth),...placement)
+    const geometry=rounded.clone()
+    const {position,normal}=geometry.attributes
+    const r=Math.min(width/2,height/2,depth/2,radius)
+    for(let i=0;i<position.count;i++) {
+      position.setXYZ(i,
+        Math.sign(position.getX(i))*(width/2-r)+normal.getX(i)*r,
+        Math.sign(position.getY(i))*(height/2-r)+normal.getY(i)*r,
+        Math.sign(position.getZ(i))*(depth/2-r)+normal.getZ(i)*r)
+    }
     add(geometry, ...placement)
   }
   function oval(width, height, depth, ...placement) {
-    add(new THREE.SphereGeometry(1, 16, 10).scale(width, height, depth), ...placement)
+    add(sphere.clone().scale(width,height,depth), ...placement)
   }
   function assemble(parent) {
     for (const [material, geometries] of parts) {
       const mesh = new THREE.Mesh(mergeGeometries(geometries), material)
       mesh.castShadow = mesh.receiveShadow = true
+      mesh.layers.enable(1)
       parent.add(mesh)
     }
     parts.clear()
@@ -219,20 +233,61 @@ export function createCar(weather) {
   box(.213,.043,.048,.02,0x532519,0,1.847,.58)
   assemble(body)
 
-  const wheels = []
-  for (const side of [-1,1]) {
-    const wheel = new THREE.Group()
-    add(new THREE.CylinderGeometry(.339,.339,.232,28).rotateZ(Math.PI / 2),black)
-    add(new THREE.TorusGeometry(.296,.042,8,28).rotateY(Math.PI / 2),black,side*.096)
-    add(new THREE.TorusGeometry(.231,.029,8,28).rotateY(Math.PI / 2),cream,side*.114)
-    oval(.052,.209,.209,metal,side*.119,0,0,chrome)
-    assemble(wheel)
-    for (const end of [-1,1]) {
-      const tire = wheel.clone()
-      tire.position.set(side*.803,.339,end*1.21)
-      group.add(tire)
-      wheels.push(tire)
+  function makeWheels(world) {
+    const wheels = []
+    const rim = [cream,brass,cream,0xe34927,brass,0xffd020,0x68fff4][world]
+    for (const side of [-1,1]) {
+      const wheel = new THREE.Group()
+      if(world===1) {
+        box(.266,.56,.56,0,black)
+        box(.26,.678,.39,0,black)
+        box(.26,.39,.678,0,black)
+        box(.035,.36,.36,0,rim,side*.14)
+        box(.044,.17,.17,0,0x006a83,side*.161)
+      } else {
+        add(new THREE.CylinderGeometry(.339,.339,.232,28).rotateZ(Math.PI / 2),black)
+        add(new THREE.TorusGeometry(.296,.042,8,28).rotateY(Math.PI / 2),black,side*.096)
+        add(new THREE.TorusGeometry(.231,.029,8,28).rotateY(Math.PI / 2),rim,side*.114)
+        if(world===0 || world===2 || world===6) {
+          oval(.052,.209,.209,metal,side*.119,0,0,chrome)
+          if(world) oval(.032,.119,.119,rim,side*.159,0,0,paint)
+        } else {
+          const spokes=world===4 ? 10 : 4
+          for(let i=0;i<spokes;i++) {
+            add(new THREE.BoxGeometry(.035,.421,world===4 ? .015 : .044).rotateX(i*Math.PI/spokes),
+              world===4 ? brass : metal,side*.125,0,0,world===4 ? trim : chrome)
+          }
+          oval(.042,.077,.077,rim,side*.147)
+        }
+      }
+      assemble(wheel)
+      for (const end of [-1,1]) {
+        const tire = wheel.clone()
+        tire.position.set(side*.803,.339,end*1.21)
+        wheels.push(tire)
+      }
     }
+    return wheels
+  }
+  let wheels=makeWheels(0)
+  group.add(...wheels)
+  const garage=[{body,wheels}]
+  function prepare(world) {
+    if(!garage[world]) {
+      const next=new THREE.Group()
+      coachwork(world,{add,box,oval,shell,paint,chrome,glass,lamp,headlight})
+      assemble(next)
+      garage[world]={body:next,wheels:makeWheels(world)}
+    }
+  }
+  function setWorld(world) {
+    if(garage[world]?.body===body) return
+    prepare(world)
+    // Keep the spotlight rig and the reflection probe's origin attached to the same group.
+    group.remove(body,...wheels)
+    body=garage[world].body
+    wheels=garage[world].wheels
+    group.add(body,...wheels)
   }
 
   function update(dt, { speed, steer, yaw, distance, acceleration, grass, braking }) {
@@ -253,5 +308,5 @@ export function createCar(weather) {
   }
   lamp.emissiveIntensity = .16
   headlight.emissiveIntensity = 0
-  return { group, update }
+  return { group, update, setWorld, prepare }
 }

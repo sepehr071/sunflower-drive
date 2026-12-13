@@ -18,11 +18,12 @@ export function createRain(scene, weather, mobile) {
   const material = new T.ShaderMaterial({
     transparent:true, depthWrite:false, side:T.DoubleSide,
     uniforms:{
-      seconds:weather.time, wet:weather.rain,
+      seconds:weather.time, wet:weather.rain, world:weather.world ?? {value:0},
       axle:{value:axle}, forward:{value:forward}, speed:{value:0}
     },
     vertexShader:`
       attribute vec4 anchor;
+      uniform int world;
       uniform vec3 axle;
       uniform vec2 forward;
       uniform float seconds, wet, speed;
@@ -64,6 +65,10 @@ export function createRain(scene, weather, mobile) {
           width = mix(.008,.11,step(.6,rand))*(1.+t);
           opacity *= smoothstep(1.,14.,abs(speed))*mix(.34,.029,step(.6,rand))*(1.-t);
         }
+        if(world==1) {
+          streak=vec3(0.);
+          width*=3.;
+        }
         vec3 view = (viewMatrix*vec4(p,1.)).xyz;
         vec3 trail = mat3(viewMatrix)*streak;
         vec2 axis = normalize(trail.xy+vec2(0.,.00001));
@@ -80,10 +85,11 @@ export function createRain(scene, weather, mobile) {
       }
     `,
     fragmentShader:`
+      uniform int world;
       varying vec2 coord;
       varying vec4 tint;
       void main() {
-        float fade = 1.-smoothstep(.04,1.,dot(coord,coord));
+        float fade = world==1 ? .45 : 1.-smoothstep(.04,1.,dot(coord,coord));
         gl_FragColor = vec4(tint.rgb,tint.a*fade);
         #include <colorspace_fragment>
       }

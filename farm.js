@@ -3,10 +3,13 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { height, roadDistance, roadX, roadS } from './world.js'
 import { lane, grasses, evergreen } from './paint.js'
 import { flowerGeometry } from './flower.js'
+import { village } from './village.js'
+import { exhibit } from './exhibits.js'
 
 const size = 32
+const grid = new T.PlaneGeometry(size,size,size,size)
 function terrain(x0,s0,material) {
-  const geo = new T.PlaneGeometry(size,size,size,size)
+  const geo = grid.clone()
   const { position, uv } = geo.attributes
   for (let i=0;i<position.count;i++) {
     const x = x0+position.getX(i), s = s0+position.getY(i)
@@ -32,6 +35,7 @@ function groundMaterial(car,weather) {
       uniform mat4 mirrorVP;
       uniform sampler2D reflection;
       uniform float time, rain, brakeLight, contact;
+      uniform int world;
       float hashCell(vec2 p) {
         vec3 h = fract(p.xyx*vec3(.1031,.103,.0973));
         h += dot(h,h.yzx+33.33);
@@ -57,21 +61,70 @@ function groundMaterial(car,weather) {
       '#include <map_fragment>', `
         vec2 worldXZ = groundPos.xz;
         vec2 d = mod(vMapUv+vec2(96.,80.),vec2(192.,160.))-vec2(96.,80.);
-        vec2 a = vec2(.5+d.x/14.,-worldXZ.y/32.);
-        vec2 b = vec2(.5+d.y/14.,worldXZ.x/32.);
-        vec3 track = mix(texture2D(map,a).rgb,texture2D(map,b).rgb,
-          smoothstep(-1.,1.,abs(d.x)-abs(d.y)));
-        float field = smoothstep(4.5,6.8,min(abs(d.x),abs(d.y)));
-        vec3 grass = texture2D(map,vec2(.02+.14*abs(fract(worldXZ.x/5.)-.5),worldXZ.y/12.)).rgb;
-        float shade = .83+.22*sin(worldXZ.x*.5)*sin(worldXZ.y*.27);
-        diffuseColor.rgb *= mix(track,grass*shade,field);
-        float wheel = abs(min(abs(d.x),abs(d.y))-1.);
-        float rut = 1.-smoothstep(.05,.46,wheel);
-        float grit = soil(worldXZ*43.)-.5;
-        float mud = soil(worldXZ*.8)*.58+soil(worldXZ*2.7)*.29+soil(worldXZ*11.)*.13;
-        float water = smoothstep(.49,.65,mud+rut*.15+grit*.083)*(1.-field);
-        diffuseColor.rgb *= mix(1.,(.29+mud*.16+grit*.18)*(1.-.52*water),rain);
-        diffuseColor.rgb *= mix(vec3(1.),vec3(.78,.89,1.04),rain);
+        float edgeDistance=min(abs(d.x),abs(d.y));
+        float field = smoothstep(4.5,6.8,edgeDistance);
+        if(world==0) {
+          vec2 a = vec2(.5+d.x/14.,-worldXZ.y/32.);
+          vec2 b = vec2(.5+d.y/14.,worldXZ.x/32.);
+          vec3 track = mix(texture2D(map,a).rgb,texture2D(map,b).rgb,
+            smoothstep(-1.,1.,abs(d.x)-abs(d.y)));
+          vec3 grass = texture2D(map,vec2(.02+.14*abs(fract(worldXZ.x/5.)-.5),worldXZ.y/12.)).rgb;
+          float shade = .83+.22*sin(worldXZ.x*.5)*sin(worldXZ.y*.27);
+          diffuseColor.rgb *= mix(track,grass*shade,field);
+        } else if(world==1) {
+          vec2 tile=worldXZ+.5;
+          float block=hashCell(floor(tile));
+          vec3 earth=mix(vec3(.03,.31,.23),vec3(.8,.37,.075),step(.58,hashCell(floor(tile*.33))));
+          vec3 path=mix(vec3(.76,.41,.19),vec3(1.,.89,.59),block);
+          vec2 edge=min(fract(tile),1.-fract(tile));
+          float seam=smoothstep(.0,.034,min(edge.x,edge.y));
+          vec3 curb=mix(vec3(.035,.02,.05),vec3(1.,.58,.04),step(.56,block));
+          diffuseColor.rgb=(edgeDistance<3. ? path : edgeDistance<3.72 ? curb :
+            earth*(.67+block*.6))*(.48+.52*seam);
+        } else {
+          vec3 ground, path;
+          float border=smoothstep(3.28,3.43,edgeDistance);
+          float along=abs(d.x)<abs(d.y) ? worldXZ.y : worldXZ.x;
+          if(world==2 || world==3) {
+            float streak=soil(worldXZ*vec2(.8,8.)+time*.23);
+            float ripple=sin(worldXZ.y*5.+sin(worldXZ.x*1.6)+time);
+            ground=world==2 ? mix(vec3(.07,.38,.38),vec3(.72,.53,.88),streak) :
+              mix(vec3(.015,.09,.26),vec3(.04,.5,.68),ripple*.5+.5);
+            ground+=smoothstep(.72,.83,streak)*.48;
+            path=mix(vec3(.52,.26,.15),vec3(.95,.74,.48),hashCell(vec2(floor(along*2.),1.)));
+            path*=.54+.46*smoothstep(.0,.08,fract(along*2.));
+            if(edgeDistance>3.04) path=world==2 ? vec3(.12,.48,.34) : vec3(.72,.05,.01);
+          } else if(world==4) {
+            vec2 tile=worldXZ*3.2;
+            float t=hashCell(floor(tile));
+            ground=mix(vec3(.04,.13,.09),vec3(.95,.53,.05),step(.59,t));
+            if(t>.94) ground=vec3(.76,.08,.019);
+            if(min(fract(tile.x),fract(tile.y))<.07) ground*=.3;
+            path=vec3(.92,.47,.045)*(.6+.65*t);
+            if(edgeDistance>2.95) path=vec3(.09,.025,.02);
+          } else if(world==5) {
+            vec2 tile=worldXZ/4.;
+            float t=hashCell(floor(tile));
+            ground=t<.18 ? vec3(.8,.04,.025) : t<.34 ? vec3(.01,.1,.84) : t<.51 ? vec3(1.,.63,.02) : vec3(.94);
+            if(min(fract(tile.x),fract(tile.y))<.06) ground=vec3(.01);
+            path=edgeDistance>3. ? vec3(.008) : vec3(.94,.88,.71);
+          } else {
+            float ridge=sin(worldXZ.y*3.+4.*sin(worldXZ.x*.42));
+            ground=vec3(.92,.36,.076)*(.91+.09*ridge);
+            path=vec3(.41,.14,.07)*(.8+.4*soil(worldXZ*1.2));
+            if(edgeDistance>3.18) path=vec3(1.,.73,.27);
+          }
+          diffuseColor.rgb=mix(path,ground,border);
+        }
+        float grit=0., water=0.;
+        if(rain>.001) {
+          float rut = 1.-smoothstep(.05,.46,abs(edgeDistance-1.));
+          grit = soil(worldXZ*43.)-.5;
+          float mud = soil(worldXZ*.8)*.58+soil(worldXZ*2.7)*.29+soil(worldXZ*11.)*.13;
+          water = smoothstep(.49,.65,mud+rut*.15+grit*.083)*(1.-field);
+          diffuseColor.rgb *= mix(1.,(.29+mud*.16+grit*.18)*(1.-.52*water),rain);
+          diffuseColor.rgb *= mix(vec3(1.),vec3(.78,.89,1.04),rain);
+        }
       `).replace('#include <opaque_fragment>', `
         vec2 p = mat2(car.z,-car.w,car.w,car.z) * (worldXZ-car.xy);
         if(rain>.001) {
@@ -303,9 +356,11 @@ function scenery(x,s,kind,group,material,random) {
   if (parts.length) collect()
 }
 
-export function farm(scene,renderer,weather,mobile) {
+export function farm(scene,renderer,weather,mobile,art) {
+  const buildVillage = village()
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
   const radius = mobile ? 3 : 4
-  const detailRadius = mobile ? 7 : 14
+  const detailRadius = mobile ? 7 : 11
   const car = new T.Vector4(), boom = new T.Vector2()
   const uniforms = {seconds:weather.time,car:{value:car},boom:{value:boom},rain:weather.rain,capture:weather.capture,contact:weather.contact}
   uniforms.detailRadius = {value:detailRadius}
@@ -338,7 +393,8 @@ export function farm(scene,renderer,weather,mobile) {
   const needles = new T.MeshLambertMaterial({map:evergreen(),vertexColors:true,
     alphaTest:.32,side:T.DoubleSide})
   const flower = foliage(null,uniforms,'BLOOM')
-  const near = new T.InstancedMesh(flowerGeometry(),flower.material,2100)
+  // One flower per cell at most, including a metre of travel between refreshes.
+  const near = new T.InstancedMesh(flowerGeometry(),flower.material,mobile ? 600 : 1100)
   near.castShadow = !mobile
   near.receiveShadow = true
   near.customDepthMaterial = flower.depth
@@ -354,12 +410,31 @@ export function farm(scene,renderer,weather,mobile) {
   petals.frustumCulled = false
   scene.add(petals,near)
   const tiles = new Map(), obstacles = []
-  function tile(i,j) {
+  function makeTile(i,j,world) {
     const x0=i*size, s0=j*size
-    const group = new T.Group(), blocks = [], blooms = [], blades = []
+    const group = new T.Group(), blocks = [], blooms = []
     let seed = Math.imul(i,73856093)^Math.imul(j,19349663)^1135
     const random = () => (seed = (Math.imul(seed,1664525)+1013904223)>>>0) / 4294967296
     group.add(terrain(x0,s0,road))
+    if(world>=2) exhibit(world,art.get(world).material,x0,s0,group,blocks,random)
+    else if(world===1) buildVillage(x0,s0,group,blocks,random)
+    else plant(i,j,group,blocks,blooms,random)
+    for (const mesh of group.children) {
+      if(!mesh.userData.animate && mesh.name!=='rotor') {
+        mesh.updateMatrix()
+        mesh.matrixAutoUpdate=false
+      }
+    }
+    const moving=group.children.find(mesh=>mesh.userData.animate)
+    return {i,j,group,blocks,blooms,moving,rotor:group.getObjectByName('rotor')}
+  }
+  function show(tile) {
+    scene.add(tile.group)
+    tiles.set(tile.i+','+tile.j,tile)
+    return tile
+  }
+  function plant(i,j,group,blocks,blooms,random) {
+    const x0=i*size, s0=j*size, blades=[]
     let bx = x0+random()*14-7, bs = s0+random()*14-7
     let kind = Math.floor(random()*4)
     if(i===0 && j===1) { bx=13; bs=44; kind=1 }
@@ -396,11 +471,14 @@ export function farm(scene,renderer,weather,mobile) {
         continue
       }
       const yaw = (random()-.5)*1.95 - .33*Math.sign(x-roadX(s))
-      blooms.push({x,y,s,scale:.78+random()*.52,yaw,light:.72+random()*.5})
+      // Match the vertex shader's transition with a safety margin for the next refresh.
+      const range=detailRadius+1.05+2*Math.sin(x*21-s*7)
+      blooms.push({x,y,s,scale:.78+random()*.52,yaw,light:.72+random()*.5,range2:range*range})
     }
     for (const [list,geo,material] of [[blooms,card,far.material],[blades,tuft,grass.material]]) {
       if(!list.length) continue
       const mesh=new T.InstancedMesh(geo,material,list.length)
+      mesh.boundingSphere=new T.Sphere(new T.Vector3(x0,height(x0,s0),-s0),28)
       list.forEach(({x,y,s,scale,light,yaw=0},n)=>{
         dummy.rotation.set(0,yaw,0)
         dummy.position.set(x,y,-s)
@@ -411,21 +489,49 @@ export function farm(scene,renderer,weather,mobile) {
       })
       group.add(mesh)
     }
-    for (const mesh of group.children) {
-      if(mesh.material!==road) mesh.layers.enable(1)
-      mesh.layers.enable(2)
+  }
+  function dispose(group) {
+    scene.remove(group)
+    for(const m of group.children) {
+      if(m.isInstancedMesh) m.dispose()
+      else m.geometry.dispose()
     }
-    scene.add(group)
-    tiles.set(i+','+j,{i,j,group,blocks,blooms,rotor:group.getObjectByName('rotor')})
   }
 
   let lastX=Infinity,lastS=Infinity
-  const pending = []
-  let gridX,gridS
+  const pending = [], entrance = []
+  let gridX,gridS,world=0
+  let destination
+  // Prepare only the next entrance, one tile at a time between active road updates.
+  function prepare(next,compile) {
+    if(pending.length) return false
+    if(entrance.length===25) return true
+    destination=next
+    const n=entrance.length
+    const tile=makeTile(n%5-2,Math.floor(n/5)-2,next)
+    entrance.push(tile)
+    // Landmarks can use different shaders from the instanced plants in the first tile.
+    if(n===0 || tile.moving) compile(tile.group)
+    if(n===1 && next>=2) renderer.initTexture(art.get(next).panorama)
+    if(n===2 && next>=2) renderer.initTexture(art.get(next).material.map)
+    if(n===3) renderer.initTexture(art.preview(next))
+    return false
+  }
   function update(x,s,angle,yaw,t) {
+    if(world!==weather.world.value) {
+      world=weather.world.value
+      for(const {group} of tiles.values()) dispose(group)
+      tiles.clear()
+      for(const tile of entrance) {
+        if(world===destination) show(tile)
+        else dispose(tile.group)
+      }
+      entrance.length=0
+      gridX=undefined
+    }
     car.set(x,-s,Math.cos(angle),Math.sin(angle))
     boom.set(-Math.sin(yaw),Math.cos(yaw))
-    petals.visible=weather.rain.value<.55
+    petals.visible=world===0 && weather.rain.value<.55
     far.material.color.setScalar(.9-.57*weather.rain.value)
     const cx=Math.round(x/size), cs=Math.round(s/size)
     const changed = gridX!==cx || gridS!==cs
@@ -435,11 +541,14 @@ export function farm(scene,renderer,weather,mobile) {
       pending.length=0
       for(let i=cx-radius;i<=cx+radius;i++) for(let j=cs-radius;j<=cs+radius;j++) {
         if(tiles.has(i+','+j)) continue
-        if(Math.max(Math.abs(cx-i),Math.abs(cs-j))<=2) tile(i,j)
+        if(Math.abs(cx-i)<=1 && j>=cs-1 && j<=cs+2) show(makeTile(i,j,world))
         else pending.push([i,j])
       }
+      // Fill the view ahead of the driver before the distant edges behind them.
+      const priority=([i,j])=>(i-cx-Math.sin(yaw))**2+(j-cs-Math.cos(yaw))**2
+      pending.sort((a,b)=>priority(b)-priority(a))
     }
-    if(pending.length) tile(...pending.shift())
+    const added=pending.length && show(makeTile(...pending.pop(),world))
     const refresh = changed || (x-lastX)**2+(s-lastS)**2>1
     if(refresh) {
       lastX=x
@@ -447,22 +556,28 @@ export function farm(scene,renderer,weather,mobile) {
       obstacles.length=0
       near.count=0
     }
-    for (const [key,{i,j,group,blocks,blooms,rotor}] of tiles) {
+    for (const [key,{i,j,group,blocks,blooms,moving,rotor}] of tiles) {
+      if(changed || added?.group===group) {
+        // The car probe and the wet road only need nearby scenery.
+        const range=Math.max(Math.abs(cx-i),Math.abs(cs-j))
+        for(const mesh of group.children) {
+          mesh.layers.set(0)
+          if(range<=2 && mesh.material!==road) mesh.layers.enable(1)
+          if(range<=1) mesh.layers.enable(2)
+        }
+      }
       if(rotor) rotor.rotation.z=.56-t*.43
+      if(moving && !reduced) moving.userData.animate(t)
       if(!refresh) continue
       if(Math.abs(cx-i)>radius || Math.abs(cs-j)>radius) {
-        scene.remove(group)
-        for(const m of group.children) {
-          if(m.isInstancedMesh) m.dispose()
-          else m.geometry.dispose()
-        }
+        dispose(group)
         tiles.delete(key)
         continue
       }
       if(Math.abs(i*size-x)>34 || Math.abs(j*size-s)>34) continue
       obstacles.push(...blocks)
       for(const plant of blooms) {
-        if((plant.x-x)**2+(plant.s-s)**2>(detailRadius+4)**2) continue
+        if((plant.x-x)**2+(plant.s-s)**2>plant.range2) continue
         dummy.position.set(plant.x,plant.y,-plant.s)
         dummy.rotation.set(0,plant.yaw,0)
         dummy.scale.setScalar(plant.scale)
@@ -471,6 +586,7 @@ export function farm(scene,renderer,weather,mobile) {
         near.setColorAt(near.count++,tint.setScalar(plant.light))
       }
     }
+    if(world!==0) return
     if(refresh) {
       near.instanceMatrix.needsUpdate=true
       if(near.instanceColor) near.instanceColor.needsUpdate=true
@@ -487,5 +603,5 @@ export function farm(scene,renderer,weather,mobile) {
     }
     petals.instanceMatrix.needsUpdate=true
   }
-  return {update,obstacles}
+  return {update,obstacles,prepare}
 }

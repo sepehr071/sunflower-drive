@@ -1,20 +1,20 @@
 import * as T from 'three'
 
-function canvas(w, h) {
+export function canvas(w, h) {
   const c = document.createElement('canvas')
   c.width = w
   c.height = h
   return c.getContext('2d')
 }
 
-function texture(ctx) {
+export function texture(ctx) {
   const map = new T.CanvasTexture(ctx.canvas)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 4
   return map
 }
 
-function dab(c, color, x, y, w, h, a = 0) {
+export function dab(c, color, x, y, w, h, a = 0) {
   c.fillStyle = color
   c.beginPath()
   c.ellipse(x, y, w, h, a, 0, Math.PI * 2)

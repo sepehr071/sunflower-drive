@@ -2,6 +2,44 @@ import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { height } from './world.js'
 
+// Ignore one-off stalls. Recover more slowly to avoid resizing on every busy corner.
+export function resolution() {
+  const scales=[1,.85,.72]
+  let level=0, seconds=0, frames=0, slow=0, fast=0, trial=0, limited=0
+  return {
+    get scale() { return scales[level] },
+    sample(dt) {
+      if(dt<=0 || dt>=.5) return false
+      frames++
+      seconds+=Math.min(.1,dt)
+      if(seconds<1.5) return false
+      const rate=frames/seconds
+      seconds=frames=0
+      slow=rate<38 ? slow+1 : 0
+      fast=rate>55 ? fast+1 : 0
+      const before=level
+      // Undo an ineffective reduction and don't retry at the same browser frame cap.
+      if(Math.abs(rate-limited) > limited*.2) limited=0
+      if(trial) {
+        if(rate<trial*1.08) {
+          level--
+          limited=trial
+        }
+        trial=0
+      } else if(slow>=2 && !limited && level<scales.length-1) {
+        trial=rate
+        slow=0
+        level++
+      }
+      if(fast>=4 && level>0) {
+        level--
+        fast=0
+      }
+      return before!==level
+    }
+  }
+}
+
 const vertexShader = `
   varying vec2 coord;
   void main() {
@@ -105,15 +143,22 @@ export function lighting(renderer,scene,camera,weather,sky,auto,sun,mobile) {
   const scatter = pass(glowShader), finish = pass(finishShader)
   const normal = new T.Vector3(), direction = new T.Vector3(), size = new T.Vector2()
   const origin = auto.group.position
-  let nextProbe = 0
+  const shadowOrigin=new T.Vector3(),probeOrigin=new T.Vector3()
+  let nextProbe=0, nextShadow=0, lastWorld
   renderer.shadowMap.autoUpdate = false
-  return () => {
+  function prepare(object) {
+    // Compile for the same output colour space as the driving camera.
+    if(!mobile) renderer.setRenderTarget(frame)
+    renderer.compile(object,camera,scene)
+    if(!mobile) renderer.setRenderTarget(null)
+  }
+  function render() {
     renderer.getDrawingBufferSize(size)
-    frame.setSize(size.x,size.y)
-    glow.setSize(Math.ceil(size.x/4),Math.ceil(size.y/4))
-    const scale = mobile ? .25 : .5
-    mirror.setSize(Math.ceil(size.x*scale),Math.ceil(size.y*scale))
-    uniforms.pixel.value.set(1/size.x,1/size.y)
+    if(!mobile) {
+      frame.setSize(size.x,size.y)
+      glow.setSize(Math.ceil(size.x/4),Math.ceil(size.y/4))
+      uniforms.pixel.value.set(1/size.x,1/size.y)
+    }
     const lightUV = uniforms.lightUV.value
     camera.updateMatrixWorld()
     direction.subVectors(sun.position,sun.target.position).normalize()
@@ -122,12 +167,17 @@ export function lighting(renderer,scene,camera,weather,sky,auto,sun,mobile) {
     lightUV.applyMatrix4(camera.projectionMatrix).multiplyScalar(.5).addScalar(.5)
     lightUV.z = visible
     weather.capture.value = 1
-    if(weather.time.value>=nextProbe) {
-      nextProbe = weather.time.value+(mobile ? 1 : .24)
+    const time=weather.time.value, changed=lastWorld!==weather.world.value
+    lastWorld=weather.world.value
+    if(changed || time>=nextProbe || probeOrigin.distanceToSquared(origin)>24*24) {
+      nextProbe = time+(mobile || origin.equals(probeOrigin) ? 1 : .24)
+      probeOrigin.copy(origin)
       probe.position.copy(origin).y += 1.4
       probe.update(renderer,scene)
     }
     if(weather.rain.value>.001) {
+      const scale = mobile ? .25 : .5
+      mirror.setSize(Math.ceil(size.x*scale),Math.ceil(size.y*scale))
       // Reflect the view about the road tangent at the wheels.
       ground.copy(origin)
       ground.y = height(origin.x,-origin.z)
@@ -145,7 +195,12 @@ export function lighting(renderer,scene,camera,weather,sky,auto,sun,mobile) {
       renderer.render(scene,reflected)
     }
     weather.capture.value = 0
-    renderer.shadowMap.needsUpdate = true
+    // Keep moving shadows at full rate. While parked only foliage and landmarks move.
+    if(changed || time>=nextShadow || !origin.equals(shadowOrigin)) {
+      renderer.shadowMap.needsUpdate = true
+      shadowOrigin.copy(origin)
+      nextShadow=time+1/24
+    }
     renderer.setRenderTarget(mobile ? null : frame)
     renderer.render(scene,camera)
     if (mobile) return
@@ -154,4 +209,5 @@ export function lighting(renderer,scene,camera,weather,sky,auto,sun,mobile) {
     renderer.setRenderTarget(null)
     finish.render(renderer)
   }
+  return {render,prepare}
 }
